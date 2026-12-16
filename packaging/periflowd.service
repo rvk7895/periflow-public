@@ -1,0 +1,24 @@
+# periflowd systemd user unit.
+#
+# Install and enable as your own user:
+#   mkdir -p ~/.config/systemd/user
+#   cp packaging/periflowd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now periflowd
+#
+# Adjust ExecStart if your periflowd lives somewhere else (pipx, uv tool).
+
+[Unit]
+Description=periflow peripheral switching daemon
+Documentation=https://github.com/rvk7895/periflow-public
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/periflowd --config %h/.config/periflow/periflow.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

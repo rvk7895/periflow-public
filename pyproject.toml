@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "periflow"
+version = "0.1.0"
+description = "Flow-style mouse switching plus keyboard follow across Linux, macOS and Windows"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+# Platform extras are marker-gated so a Linux checkout can resolve and test
+# without the other platforms' packages. macOS has no extra here: its wheels
+# are not resolvable from Linux, so install on the Mac with:
+#   uv tool install --editable ".[hid]" --with pyobjc-framework-Quartz --with pyobjc-framework-Cocoa
+hid = ["hidapi>=0.14; sys_platform != 'linux'"]  # macOS/Windows HID++ transport (Linux uses stdlib hidraw)
+linux = ["evdev>=1.9; sys_platform == 'linux'"]
+
+[project.scripts]
+periflow = "periflow.cli:main"
+periflowd = "periflow.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["periflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,28 @@
+# periflow device access rules.
+#
+# Install system-wide (udev has no per-user drop-in):
+#   sudo cp packaging/50-periflow.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#   sudo udevadm trigger
+#
+# The uaccess tag hands each device to the user owning the active seat
+# (logind applies the ACL immediately, no re-login needed). GROUP="input"
+# additionally grants the members of the input group, as a fallback for
+# setups whose session is not a logind seat:
+#   sudo usermod -aG input $USER   # permanent, applies at next login
+
+# /dev/input/event* read access: periflow's daemon reads the mouse's raw
+# events to track the pointer (normally only the compositor, running as
+# root, opens these).
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# Logitech hidraw nodes: the HID++ control channel. No idVendor match
+# here: that attribute exists only on the USB chain, and a Bluetooth
+# mouse's hidraw (uhid) node has none, so a vendor-matched rule silently
+# skips the Bluetooth case. Granting all hidraw to the active seat user
+# is the same access Solaar-class tools need.
+KERNEL=="hidraw*", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# uinput: periflow injects the relayed keyboard events and the absolute
+# pointer used for entry-point warping.
+KERNEL=="uinput", MODE="0660", GROUP="input", TAG+="uaccess"

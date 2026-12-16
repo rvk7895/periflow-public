@@ -1,0 +1,33 @@
+# periflow configuration - one file per host, all hosts share the same auth.token.
+# See docs/architecture.md for what every field means.
+
+[host]
+name = "desktop"          # shown in logs and periflow status
+width = 2560              # full desktop bounds (all monitors added together)
+height = 1440
+keyboard_attached = true  # this host physically holds the keyboard (exactly one host per pair)
+
+[auth]
+# Generate with: python3 -c "import secrets; print(secrets.token_hex(32))"
+token = "CHANGE_ME_same_on_every_host"
+
+[net]
+listen_port = 42808
+
+[mouse]
+name_contains = "MX Master 3"  # substring of the mouse device name (a list also works)
+channel = 2                    # Easy-Switch channel the mouse uses ON THIS HOST (1-3)
+
+[keyboard]
+# Substring of the keyboard device name; a LIST matches any of them
+# (one device, several names: the M1W is 'ROYUAN MonsGeek Keyboard' on
+# USB and 'RongYuan Corp. Keyboard' over Bluetooth).
+name_contains = ["MonsGeek", "RongYuan"]
+
+# One [[peer]] per other computer. edge = which side of THIS screen it sits on.
+# mouse_channel = the Easy-Switch channel the mouse uses when it is on the peer (1-3).
+[[peer]]
+name = "macbook"
+address = "macbook.local:42808"
+edge = "right"
+mouse_channel = 1
