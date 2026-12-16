@@ -279,8 +279,13 @@ class Daemon:
     async def _on_peer(self, conn: PeerConnection) -> None:
         """A peer dialed us; it is authed already (serve() did that)."""
         name = conn.peer_name or "?"
-        logger.info("peer %r connected inbound", name)
+        logger.info("peer %r inbound wire authed", name)
         conn.on_message(lambda msg, _conn=conn: self.handle_message(_conn, msg))
+
+        async def on_state(state: str) -> None:
+            logger.info("peer %r inbound wire %s", name, state)
+
+        conn.on_state(on_state)
 
     async def _on_control_peer(self, conn: PeerConnection) -> None:
         """The CLI dialed the control listener; same treatment."""
@@ -288,7 +293,9 @@ class Daemon:
 
     def _make_state_handler(self, peer_name: str) -> Callable[[str], Any]:
         async def on_state(state: str) -> None:
-            logger.info("peer %r connection %s", peer_name, state)
+            # "outbound": this is our dial. The peer's dial to us is a separate
+            # wire with its own log lines; a failed dial here leaves it alone.
+            logger.info("peer %r outbound wire %s", peer_name, state)
             if state in ("lost", "closed") and self._active_peer == peer_name and not self._active:
                 logger.error(
                     "the active peer %r disappeared while we held its keyboard;"
