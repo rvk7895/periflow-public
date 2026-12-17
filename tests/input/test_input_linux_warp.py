@@ -131,3 +131,15 @@ def test_missing_evdev_error_names_the_pip_extra(monkeypatch, caplog):
 
     # and get_platform() itself never imports evdev
     assert callable(get_platform().warp_pointer)
+
+
+def test_warp_moves_the_feed_model_with_the_cursor(fake_evdev):
+    # I4: the model kept its pre-switch position, so the next exit sent the
+    # peer a stale y (the cursor jumped when coming back).
+    fake_evdev.add_device("/dev/input/event9", "Logitech MX Master 3")
+    platform = LinuxPlatform(evdev=fake_evdev)
+    feed = platform.open_pointer_feed("MX Master 3", 800, 600)
+    platform.warp_pointer(0, 450)
+    assert feed._tracker.position == (0, 450)
+    platform.warp_pointer(5000, -3)  # clamped like the cursor
+    assert feed._tracker.position == (799, 0)

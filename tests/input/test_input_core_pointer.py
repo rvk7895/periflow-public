@@ -58,3 +58,14 @@ def test_many_small_deltas_equal_one_big_one():
 def test_invalid_dimensions_are_rejected(width, height):
     with pytest.raises(ValueError):
         PointerTracker(width, height)
+
+
+def test_tracker_set_jumps_and_clamps():
+    from periflow.input.core import PointerTracker
+
+    t = PointerTracker(100, 50)
+    t.set(10, 20)
+    assert t.position == (10, 20)
+    assert t.feed(-3, 1) == (7, 21)
+    t.set(500, -5)
+    assert t.position == (99, 0)

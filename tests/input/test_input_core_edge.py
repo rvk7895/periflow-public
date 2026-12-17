@@ -206,3 +206,22 @@ def test_bad_parameters_are_rejected(kwargs):
 def test_bad_dimensions_are_rejected(width, height):
     with pytest.raises(ValueError):
         EdgeTrigger(width, height)
+
+
+def test_weighted_reports_fire_on_banked_pressure_not_report_count():
+    # macOS: four sparse events with large outward deltas must be enough.
+    from periflow.input.core import EdgeTrigger
+
+    trig = EdgeTrigger(4360, 1440)
+    assert trig.feed(4359, 700, 0.000, pressure=18) is None  # one flick: no
+    assert trig.feed(4359, 703, 0.010, pressure=21) is None  # 39 banked
+    event = trig.feed(4359, 705, 0.020, pressure=14)
+    assert event is not None and event.edge == "right"
+
+
+def test_pressure_below_one_still_banks_one():
+    from periflow.input.core import EdgeTrigger
+
+    trig = EdgeTrigger(100, 100, overshoot_px=2)
+    assert trig.feed(99, 50, 0.0, pressure=0) is None
+    assert trig.feed(99, 50, 0.01, pressure=0) is not None

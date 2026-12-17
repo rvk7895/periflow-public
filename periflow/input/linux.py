@@ -96,6 +96,7 @@ class LinuxPlatform:
         self._width: int | None = None
         self._height: int | None = None
         self._warp_device: Any | None = None
+        self._pointer_feed: "EvdevPointerFeed | None" = None
 
     # ------------------------------------------------------------------
     # Native wrappers: the only places evdev objects are touched.
@@ -220,7 +221,8 @@ class LinuxPlatform:
         """
         self._width = width
         self._height = height
-        return EvdevPointerFeed(self, mouse_name_contains, width, height)
+        self._pointer_feed = EvdevPointerFeed(self, mouse_name_contains, width, height)
+        return self._pointer_feed
 
     def open_keyboard_source(self, keyboard_name_contains: str) -> EvdevKeySource:
         return EvdevKeySource(self, keyboard_name_contains)
@@ -236,6 +238,11 @@ class LinuxPlatform:
         self._uinput_write(device, EV_ABS, ABS_X, x)
         self._uinput_write(device, EV_ABS, ABS_Y, y)
         self._uinput_syn(device)
+        # The feed integrates raw deltas into its own model of the cursor;
+        # move the model with the real cursor, or the next exit sends the
+        # peer the position from before this switch.
+        if self._pointer_feed is not None:
+            self._pointer_feed.sync_position(x, y)
 
     def _warp_uinput(self) -> Any:
         """The lazily created virtual ABS pointer, shared by every warp."""
@@ -289,6 +296,10 @@ class EvdevPointerFeed:
     single-shot feed meant every switch after the first silently did
     nothing until the daemon was restarted).
     """
+
+    def sync_position(self, x: int, y: int) -> None:
+        """The cursor was warped to (x, y): move the delta model there too."""
+        self._tracker.set(x, y)
 
     def __init__(self, platform: LinuxPlatform, name_contains: str, width: int, height: int) -> None:
         self._platform = platform

@@ -158,3 +158,74 @@ def test_sink_start_refuses_when_nothing_is_injectable():
     sink = mac.MacKeySink()
     with pytest.raises(ValueError, match="no caps"):
         sink.start(((1, 9999),))
+
+
+# -- desktop space -------------------------------------------------------------
+
+
+def test_desktop_union_covers_a_display_above_the_main_one():
+    # The real desk: built-in at (0,0) and an LG raised 271 px, to its right.
+    rects = [(0, 0, 1800, 1169), (1800, -271, 2560, 1440)]
+    assert mac.desktop_union(rects) == (0, -271, 4360, 1440)
+
+
+def test_desktop_union_covers_a_display_left_of_the_main_one():
+    rects = [(0, 0, 1440, 900), (-1920, 100, 1920, 1080)]
+    assert mac.desktop_union(rects) == (-1920, 0, 3360, 1180)
+
+
+def test_desktop_origin_is_cached_and_refreshed():
+    layouts = [[(0, 0, 100, 100), (100, -50, 100, 100)], [(0, 0, 100, 100)]]
+    calls = []
+    now = [0.0]
+
+    def rects():
+        calls.append(now[0])
+        return layouts[min(len(calls) - 1, 1)]
+
+    origin = mac._DesktopOrigin(rects_fn=rects, clock=lambda: now[0])
+    assert origin.get() == (0, -50)
+    now[0] = 1.0
+    assert origin.get() == (0, -50) and len(calls) == 1  # cached
+    now[0] = 2.5
+    assert origin.get() == (0, 0)  # the raised display was unplugged
+
+
+def test_a_failing_layout_read_keeps_the_last_origin():
+    state = {"fail": False}
+
+    def rects():
+        if state["fail"]:
+            raise RuntimeError("boom")
+        return [(-10, -20, 50, 50)]
+
+    now = [0.0]
+    origin = mac._DesktopOrigin(rects_fn=rects, clock=lambda: now[0])
+    assert origin.get() == (-10, -20)
+    state["fail"] = True
+    now[0] = 5.0
+    assert origin.get() == (-10, -20)
+
+
+# -- wall pressure ---------------------------------------------------------------
+
+
+def test_a_pinned_push_banks_its_outward_travel():
+    # Measured: a push into the LG's right wall, dx ~90 points per event.
+    assert mac.mac_wall_pressure(4359, 700, 90, 3, 4360, 1440) == 18
+    assert mac.mac_wall_pressure(4360, 700, 90, 3, 4360, 1440) == 18  # past the wall too
+
+
+def test_mid_screen_and_inward_motion_bank_one():
+    assert mac.mac_wall_pressure(2000, 700, 90, 3, 4360, 1440) == 1
+    assert mac.mac_wall_pressure(4359, 700, -40, 0, 4360, 1440) == 1
+
+
+def test_left_top_and_bottom_walls_use_their_own_direction():
+    assert mac.mac_wall_pressure(0, 700, -50, 0, 4360, 1440) == 10
+    assert mac.mac_wall_pressure(2000, 0, 0, -25, 4360, 1440) == 5
+    assert mac.mac_wall_pressure(2000, 1439, 0, 30, 4360, 1440) == 6
+
+
+def test_unknown_bounds_fall_back_to_one_per_report():
+    assert mac.mac_wall_pressure(4359, 700, 90, 0, 0, 0) == 1

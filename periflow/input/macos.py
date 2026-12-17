@@ -290,8 +290,100 @@ def _warp_mouse(x: int, y: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Desktop space. macOS global coordinates put (0, 0) at the main display's
+# top-left, so a display placed left of or above it has negative x or y.
+# The daemon's model is 0..width-1 by 0..height-1, and EdgeTrigger reads
+# x <= 0 / y <= 0 as "pinned to a wall". Everything crossing the seam is
+# therefore shifted by the top-left of the union of all active displays.
+# ---------------------------------------------------------------------------
+def desktop_union(rects) -> tuple[int, int, int, int]:
+    """(min_x, min_y, width, height) of the union of (x, y, w, h) rects."""
+    rects = list(rects)
+    if not rects:
+        return (0, 0, 0, 0)
+    min_x = min(r[0] for r in rects)
+    min_y = min(r[1] for r in rects)
+    max_x = max(r[0] + r[2] for r in rects)
+    max_y = max(r[1] + r[3] for r in rects)
+    return (int(min_x), int(min_y), int(max_x - min_x), int(max_y - min_y))
+
+
+def _display_rects() -> list[tuple[float, float, float, float]]:
+    quartz = _quartz()
+    err, ids, count = quartz.CGGetActiveDisplayList(32, None, None)
+    if err != 0:
+        return []
+    rects = []
+    for display in ids[:count]:
+        b = quartz.CGDisplayBounds(display)
+        rects.append((b.origin.x, b.origin.y, b.size.width, b.size.height))
+    return rects
+
+
+class _DesktopOrigin:
+    """The union's top-left, re-read at most every REFRESH_S seconds.
+
+    Cheap enough for the tap callback, and a display plugged in or
+    rearranged is picked up within a couple of seconds.
+    """
+
+    REFRESH_S = 2.0
+
+    def __init__(self, rects_fn=_display_rects, clock=time.monotonic) -> None:
+        self._rects_fn = rects_fn
+        self._clock = clock
+        self._origin = (0, 0)
+        self._read_at: float | None = None
+
+    def get(self) -> tuple[int, int]:
+        now = self._clock()
+        if self._read_at is None or now - self._read_at >= self.REFRESH_S:
+            self._read_at = now
+            try:
+                min_x, min_y, w, h = desktop_union(self._rects_fn())
+            except Exception:  # keep the last good origin
+                log.exception("reading the display layout failed")
+            else:
+                if w and h:
+                    self._origin = (min_x, min_y)
+        return self._origin
+
+
+_ORIGIN = _DesktopOrigin()
+
+
+# ---------------------------------------------------------------------------
 # Adapters for the Platform protocols (periflow/input/__init__.py).
 # ---------------------------------------------------------------------------
+#: Points of outward push that bank one unit of edge pressure on macOS.
+#: EdgeTrigger fires at 40 units, so a push of ~200 points past the wall.
+MAC_POINTS_PER_PRESSURE = 5
+
+
+def mac_wall_pressure(x: int, y: int, dx: int, dy: int, width: int, height: int) -> int:
+    """Edge pressure one macOS moved event carries.
+
+    macOS posts a moved event only when the clamped cursor actually moves,
+    so pushing straight into a wall yields a handful of events (from hand
+    jitter along the wall), never the steady stream EdgeTrigger counts on
+    Linux. Measured on the desk: ~4 events per push, each with a raw
+    delta of 70-105 points into the wall. The delta still says how hard
+    the push was, so a pinned event banks its outward travel.
+    """
+    if width <= 0 or height <= 0:
+        return 1
+    outward = 0
+    if x >= width - 1:
+        outward = max(outward, dx)
+    elif x <= 0:
+        outward = max(outward, -dx)
+    if y >= height - 1:
+        outward = max(outward, dy)
+    elif y <= 0:
+        outward = max(outward, -dy)
+    return max(1, outward // MAC_POINTS_PER_PRESSURE)
+
+
 class MacPointerFeed:
     """Absolute pointer positions from a CGEventTap on moved/dragged events.
 
@@ -300,9 +392,11 @@ class MacPointerFeed:
     docs/platform-notes.md).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, width: int = 0, height: int = 0) -> None:
         self._on_position = None
         self._tap: _EventTap | None = None
+        self._width = width
+        self._height = height
 
     def start(self, on_position) -> None:
         self._on_position = on_position
@@ -310,11 +404,16 @@ class MacPointerFeed:
         self._tap.start()
 
     def _handle(self, quartz, event):
-        # Same coordinate space as CGWarpMouseCursorPosition: global
-        # display coordinates, origin at the top-left of the main display.
+        # Global display coordinates (origin: main display's top-left),
+        # shifted so the union of all displays starts at (0, 0).
         point = quartz.CGEventGetLocation(event)
         if self._on_position is not None:
-            self._on_position(int(point.x), int(point.y), time.monotonic())
+            ox, oy = _ORIGIN.get()
+            x, y = int(point.x) - ox, int(point.y) - oy
+            dx = quartz.CGEventGetIntegerValueField(event, quartz.kCGMouseEventDeltaX)
+            dy = quartz.CGEventGetIntegerValueField(event, quartz.kCGMouseEventDeltaY)
+            pressure = mac_wall_pressure(x, y, dx, dy, self._width, self._height)
+            self._on_position(x, y, time.monotonic(), pressure)
         return event  # observe only: the pointer is never suppressed
 
     def stop(self) -> None:
@@ -426,7 +525,19 @@ class MacPlatform:
 
     def open_pointer_feed(self, mouse_name_contains: str, width: int, height: int):
         # The tap reports the global cursor; the device name cannot filter.
-        return MacPointerFeed()
+        try:
+            ux, uy, uw, uh = desktop_union(_display_rects())
+        except Exception:
+            log.exception("reading the display layout failed")
+        else:
+            log.info("desktop: %dx%d, top-left at (%d, %d) in macOS coordinates", uw, uh, ux, uy)
+            if (uw, uh) != (width, height):
+                log.warning(
+                    "[host] width/height is %dx%d but the displays span %dx%d;"
+                    " set width = %d, height = %d or edges will fire in the wrong place",
+                    width, height, uw, uh, uw, uh,
+                )
+        return MacPointerFeed(width, height)
 
     def open_keyboard_source(self, keyboard_name_contains: str):
         # The grab is global; the device name cannot filter.
@@ -436,7 +547,8 @@ class MacPlatform:
         return MacKeySink()
 
     def warp_pointer(self, x: int, y: int) -> None:
-        _warp_mouse(x, y)
+        ox, oy = _ORIGIN.get()
+        _warp_mouse(x + ox, y + oy)
 
 
 def get_platform() -> MacPlatform:

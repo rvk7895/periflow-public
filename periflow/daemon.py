@@ -339,18 +339,18 @@ class Daemon:
     # Sending devices away (the Flow sequence)
     # ------------------------------------------------------------------
 
-    def _on_position_thread(self, x: int, y: int, t: float) -> None:
+    def _on_position_thread(self, x: int, y: int, t: float, pressure: int = 1) -> None:
         """The platform reader thread reports a pointer position."""
         loop = self._loop
         if loop is not None:
-            loop.call_soon_threadsafe(self._position_soon, x, y, t)
+            loop.call_soon_threadsafe(self._position_soon, x, y, t, pressure)
 
-    def _position_soon(self, x: int, y: int, t: float) -> None:
+    def _position_soon(self, x: int, y: int, t: float, pressure: int = 1) -> None:
         """On the loop thread: track, and maybe fire an edge."""
         self._last_position = (x, y)
         if not self._active:
             return  # the mouse is with a peer; its motion is not ours
-        event = self._edge.feed(x, y, t)
+        event = self._edge.feed(x, y, t, pressure)
         if event is not None:
             asyncio.create_task(self._edge_fired(event))
 

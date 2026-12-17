@@ -77,6 +77,15 @@ class PointerTracker:
         """The current (x, y); the same value the last feed() returned."""
         return (self._x, self._y)
 
+    def set(self, x: int, y: int) -> None:
+        """Jump the model to (x, y), clamped: the cursor was warped there.
+
+        Without this the model keeps the position from before a switch, so
+        the next exit reports the wrong y to the peer (review item I4).
+        """
+        self._x = _clamp(int(x), 0, self.width - 1)
+        self._y = _clamp(int(y), 0, self.height - 1)
+
     def feed(self, dx: int, dy: int) -> tuple[int, int]:
         """Apply one raw delta and return the clamped position.
 
@@ -171,11 +180,14 @@ class EdgeTrigger:
         self._last_fire: float | None = None
         self._grace_until: float | None = None
 
-    def feed(self, x: int, y: int, now: float) -> EdgeEvent | None:
+    def feed(self, x: int, y: int, now: float, pressure: int = 1) -> EdgeEvent | None:
         """Bank one position report and fire when an edge has had enough.
 
         `now` is the report's monotonic timestamp; every decay, cooldown
-        and grace decision uses it, never wall-clock time.
+        and grace decision uses it, never wall-clock time. `pressure` is
+        what a pinned report banks: 1 where reports keep streaming at a
+        pinned position (evdev), more where the platform reports few events
+        but knows how far the push went (macOS, see MacPointerFeed).
         """
         if self._grace_until is not None:
             if now < self._grace_until:
@@ -194,7 +206,7 @@ class EdgeTrigger:
         if last is not None and now - last > self.PRESSURE_TIMEOUT_S:
             self._pressure[edge] = 0  # the previous push ended long ago
         self._last_report[edge] = now
-        self._pressure[edge] += 1
+        self._pressure[edge] += max(1, int(pressure))
 
         if self._pressure[edge] < self._overshoot_px:
             return None
